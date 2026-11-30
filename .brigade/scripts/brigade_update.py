@@ -2,11 +2,13 @@
 
 brigade-owned: updated by mise run brigade:update, do not edit.
 Usage: brigade_update.py uvx copier@<version> update ... (from mise.toml, which pins
-Copier), then the task's extra arguments. Copier refuses a dirty tree: when data.yml
+Copier); the task's arguments (--vcs-ref, --defaults, Copier's other options) come
+from mise's usage_* variables. Copier refuses a dirty tree: when data.yml
 is the only change, its edits are set aside in .git/brigade-data.yml, data.yml is
 restored, and Copier reads the edits from there. Then brigade_data.py writes all the
-answers back to data.yml, so the edits and the update end up in one diff, and mise
--C .brigade lock writes the tools' pins and checksums to .brigade/mise.lock, and,
+answers back to data.yml, so the edits and the update end up in one diff, mise
+-C .brigade install then lock write the tools' pins and checksums to
+.brigade/mise.lock, and,
 outside CI, the forge CLI's check (gh, glab or tea) lists missing settings. On
 failure or Ctrl+C, the edits are put back; after a killed run, the next run puts
 them back first.
@@ -14,6 +16,7 @@ them back first.
 
 import os
 import pathlib
+import shlex
 import subprocess
 import sys
 
@@ -21,7 +24,7 @@ DATA = ".brigade/copier/data.yml"
 
 
 def main() -> int:
-    command = sys.argv[1:]
+    command = sys.argv[1:] + options()
     data = pathlib.Path(DATA)
     # In .git/: out of the work tree, which Copier needs clean, and kept if killed.
     aside = pathlib.Path(git("rev-parse", "--git-path", "brigade-data.yml").strip())
@@ -52,6 +55,17 @@ def main() -> int:
     return code
 
 
+def options() -> list[str]:
+    """The task's arguments, from the variables mise sets (usage in mise.toml)."""
+    env = os.environ
+    vcs_ref = env.get("usage_vcs_ref")
+    return (
+        (["--vcs-ref", vcs_ref] if vcs_ref else [])
+        + (["--defaults"] if env.get("usage_defaults") == "true" else [])
+        + shlex.split(env.get("usage_copier", ""))
+    )
+
+
 def git(*args: str) -> str:
     return subprocess.run(
         ["git", *args], check=True, capture_output=True, text=True
@@ -75,12 +89,16 @@ def update(command: list[str], data: str) -> int:
         return code
     # The tools' new pins and checksums, in .brigade/mise.lock: not a failure of
     # the update (offline, conflict markers left by Copier...). From .brigade/: from
-    # the root, mise locks only the project's mise.toml when there is one.
-    if subprocess.call(["mise", "-C", ".brigade", "lock"]):
-        print(
-            "brigade:update: mise -C .brigade lock failed, run it again",
-            file=sys.stderr,
-        )
+    # the root, mise locks only the project's mise.toml when there is one. Installed
+    # first: mise lock leaves out what only an install records (an npm package's
+    # provenance), which CI's install would then write, dirtying the tree that
+    # deno publish and goreleaser check.
+    for step in ("install", "lock"):
+        if subprocess.call(["mise", "-C", ".brigade", step]):
+            print(
+                f"brigade:update: mise -C .brigade {step} failed, run it again",
+                file=sys.stderr,
+            )
     check()
     return 0
 
