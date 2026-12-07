@@ -1,6 +1,6 @@
 [tools]
 # renovate: datasource=github-releases depName=zizmorcore/zizmor
-zizmor = "1.32.0"
+zizmor = "1.33.1"
 
 [tasks."zizmor:lint"]
 description = "Audit GitHub Actions workflows and actions for security issues with zizmor"
